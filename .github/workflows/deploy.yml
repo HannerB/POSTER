@@ -1,0 +1,49 @@
+name: 🚀 Deploy to VPS (poster.hanner.dev)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Sync to srv01
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v4
+
+      - name: 🔑 SSH key
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          # Llave de srv01: así no se le manda nada a otro servidor que se haga pasar por él.
+          echo '158.247.123.201 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGOFf4cgqYEYr6vQf44+uUd5lbh6u92nFlCXe8Rzm+G1' > ~/.ssh/known_hosts
+
+      - name: 📦 Sync to /home/srvp/poster
+        # La llave solo escribe en /home/srvp/poster (rrsync -wo en el servidor): «srvp@…:» es esa carpeta.
+        # Se sincroniza una carpeta y no archivos sueltos para que --delete quite lo que ya no se publica.
+        run: |
+          mkdir sitio
+          cp index.html motor.js historial.js pdf-lib.min.js sitio/
+          rsync -rlptv --delete --chmod=D755,F644 -e "ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes" sitio/ srvp@158.247.123.201:
+
+      - name: ✅ Healthcheck
+        # --resolve va directo a srv01, con o sin DNS; -L sigue la redirección a https cuando ya hay certificado.
+        run: |
+          for f in index.html motor.js historial.js pdf-lib.min.js; do
+            curl -sfL --resolve poster.hanner.dev:80:158.247.123.201 --resolve poster.hanner.dev:443:158.247.123.201 \
+              "http://poster.hanner.dev/$f" | cmp - "$f" || { echo "::error::$f no coincide en el servidor"; exit 1; }
+          done
+          echo "✅ poster.hanner.dev sirve esta versión"
