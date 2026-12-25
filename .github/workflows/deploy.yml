@@ -33,17 +33,24 @@ jobs:
 
       - name: 📦 Sync to /home/srvp/poster
         # La llave solo escribe en /home/srvp/poster (rrsync -wo en el servidor): «srvp@…:» es esa carpeta.
+        # web/ es la página y api/ el servicio de guardado; los datos están fuera, en /home/srvp/poster-datos.
         # Se sincroniza una carpeta y no archivos sueltos para que --delete quite lo que ya no se publica.
         run: |
-          mkdir sitio
-          cp index.html motor.js historial.js pdf-lib.min.js sitio/
+          mkdir -p sitio/web sitio/api
+          cp index.html motor.js historial.js pdf-lib.min.js sitio/web/
+          cp api/servidor.mjs sitio/api/
           rsync -rlptv --delete --chmod=D755,F644 -e "ssh -i ~/.ssh/deploy -o StrictHostKeyChecking=yes" sitio/ srvp@158.247.123.201:
 
       - name: ✅ Healthcheck
-        # --resolve va directo a srv01, con o sin DNS; -L sigue la redirección a https cuando ya hay certificado.
+        # Al cambiar servidor.mjs, poster-api-recarga.path reinicia el contenedor: se espera a que responda la versión nueva.
         run: |
           for f in index.html motor.js historial.js pdf-lib.min.js; do
-            curl -sfL --resolve poster.hanner.dev:80:158.247.123.201 --resolve poster.hanner.dev:443:158.247.123.201 \
-              "http://poster.hanner.dev/$f" | cmp - "$f" || { echo "::error::$f no coincide en el servidor"; exit 1; }
+            curl -sf "https://poster.hanner.dev/$f" | cmp - "$f" || { echo "::error::$f no coincide en el servidor"; exit 1; }
           done
-          echo "✅ poster.hanner.dev sirve esta versión"
+          version=$(sha256sum api/servidor.mjs | cut -c1-12)
+          for i in $(seq 30); do
+            curl -sf https://poster.hanner.dev/api/salud | grep -q "\"version\":\"$version\"" && break
+            [ "$i" = 30 ] && { echo "::error::la API no arrancó con la versión $version"; exit 1; }
+            sleep 2
+          done
+          echo "✅ poster.hanner.dev sirve esta versión (API $version)"

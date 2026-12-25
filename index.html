@@ -158,16 +158,37 @@ fieldset svg{fill:none;stroke:currentColor;stroke-width:2}
 .acciones{display:flex;flex-wrap:wrap;align-items:center;gap:0 20px}
 .enlace{background:none;border:0;padding:0;min-height:44px;font-weight:700;color:var(--acento);text-decoration:underline;cursor:pointer;text-align:left}
 #herramientas{margin-top:8px}
+#llave{background:var(--campo);border-radius:4px;padding:14px 16px;display:grid;gap:6px;max-width:760px}
+#miCodigo{font:600 15px/1.4 ui-monospace,"Cascadia Mono",Consolas,monospace;overflow-wrap:anywhere}
+#cambiar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+#cambiar label{flex-basis:100%;font-weight:600}
+#nuevoCodigo{flex:1 1 260px;min-height:46px;padding:8px 12px;border:2px solid var(--linea);border-radius:4px;background:var(--mesa);font:15px ui-monospace,"Cascadia Mono",Consolas,monospace}
 </style>
 <section id="guardado" aria-labelledby="t-guardado">
   <div class="cabeza">
     <h2 id="t-guardado">Tus pósters</h2>
-    <p id="espacio" class="chico">Se guarda solo en este navegador: no se sube a ningún servidor.</p>
+    <p id="espacio" class="chico">Se guarda en el servidor, en tu espacio privado.</p>
   </div>
-  <p id="sinGuardar" hidden>Este navegador no deja guardar nada aquí (puede ser una ventana privada). La página funciona igual, pero sin historial.</p>
+  <div id="llave">
+    <p>Lo que guardas queda en el servidor, en un espacio que solo se abre con tu código. Anótalo: con él ves lo mismo en otro equipo. Quien lo tenga también puede verlo.</p>
+    <p>Tu código: <span id="miCodigo"></span></p>
+    <div class="acciones">
+      <button type="button" id="copiar" class="enlace">Copiar código</button>
+      <button type="button" id="otro" class="enlace">Usar el código de otro equipo</button>
+    </div>
+    <form id="cambiar" hidden>
+      <label for="nuevoCodigo">Código de otro equipo</label>
+      <input id="nuevoCodigo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx-xxxx-xxxx-xxxx-xxxx-xxxx">
+      <button type="submit" class="boton">Usar este código</button>
+      <button type="button" id="noCambiar" class="enlace">Cancelar</button>
+      <p class="chico" style="flex-basis:100%">Lo de ahora sigue guardado con el código actual: anótalo antes si quieres volver a él.</p>
+    </form>
+    <p id="aviso-codigo" class="chico" role="status"></p>
+  </div>
+  <p id="sinGuardar" hidden>No pude conectar con el servidor para ver lo guardado. La página funciona igual; vuelve a intentarlo en un rato.</p>
   <div id="conGuardar">
     <h3>Imágenes</h3>
-    <p id="sinImagenes" class="chico">Las imágenes que abras quedan aquí para usarlas otra vez.</p>
+    <p id="sinImagenes" class="chico">Las imágenes que abras quedan aquí, guardadas en el servidor, para usarlas otra vez.</p>
     <ul id="galeria"></ul>
     <h3>PDF creados</h3>
     <p id="sinCreaciones" class="chico">Cada PDF queda anotado aquí: con qué imagen y opciones se hizo, cuánto pesó y cuántas veces lo descargaste.</p>
@@ -282,11 +303,28 @@ async function abrir(archivo, guardada) {
   img.fuente?.close?.();
   muestra = false;
   usar(fuente, fuente.naturalWidth || fuente.width, fuente.naturalHeight || fuente.height, archivo.type !== 'image/png', guardada ? guardada.nombre : archivo.name, id);
-  (guardada ? Historial.usarImagen(id) : guardarImagen(archivo)).then(pintarGuardado, (error) => console.warn('No se pudo guardar la imagen', error));
+  if (guardada) Historial.usarImagen(id).then(pintarGuardado, (error) => console.warn('No se pudo marcar la imagen', error));
+  else if (id) guardarImagen(archivo);
 }
+// Sube la imagen en segundo plano; mientras tanto se puede seguir trabajando con ella.
 async function guardarImagen(archivo) {
-  const datos = { id: img.id, archivo, nombre: img.nombre, ancho: img.ancho, alto: img.alto };
-  return Historial.guardarImagen({ ...datos, miniatura: await chiquita() });
+  const datos = { id: img.id, archivo, nombre: img.nombre, ancho: img.ancho, alto: img.alto, miniatura: await chiquita() };
+  const subiendo = 'Guardando la imagen en tu espacio del servidor…';
+  decir(subiendo);
+  try {
+    await Historial.guardarImagen(datos);
+    if ($('mensaje').textContent === subiendo) decir('');
+    pintarGuardado();
+  } catch (error) {
+    console.warn('No se pudo guardar la imagen', error);
+    decir('No se pudo guardar la imagen en el servidor: ' + error.message + '. Puedes crear el PDF igual.');
+  }
+}
+// Trae del servidor una imagen guardada y la abre.
+async function abrirGuardada(g) {
+  let archivo;
+  try { archivo = await Historial.archivo(g.id); } catch (error) { return decir('No pude traer la imagen del servidor: ' + error.message); }
+  await abrir(archivo, g);
 }
 function usar(fuente, ancho, alto, esFoto, nombre, id = null) {
   Object.assign(img, { fuente, ancho, alto, esFoto, nombre, id });
@@ -328,7 +366,7 @@ function actualizar() {
   $('mas').disabled = hojas === Motor.HOJAS_MAXIMO;
   $('ajuste').hidden = valor('borde') === 'con';
   $('entera').hidden = !recorte;
-  $('datos').textContent = (muestra ? 'Imagen de muestra' : img.nombre) + ', ' + plan.zona.ancho + ' × ' + plan.zona.alto + ' píxeles' + (recorte ? ' (recortada)' : '') + (muestra ? '. Se procesa' : '. Se procesa y se guarda') + ' en tu navegador, no se sube a ningún servidor.';
+  $('datos').textContent = (muestra ? 'Imagen de muestra' : img.nombre) + ', ' + plan.zona.ancho + ' × ' + plan.zona.alto + ' píxeles' + (recorte ? ' (recortada)' : '') + (muestra ? '. Las imágenes que elijas se guardan en tu espacio privado del servidor.' : '. Queda guardada en tu espacio privado del servidor.');
   $('cuenta').textContent = `${plan.columnas} × ${plan.filas} = ${hojasTexto(plan.total)}`;
   $('medida').textContent = `Armado mide ${cm(plan.poster.ancho)} × ${cm(plan.poster.alto)} cm (${pul(plan.poster.ancho)} × ${pul(plan.poster.alto)} pulgadas).`;
 
@@ -555,13 +593,14 @@ $('calibrar').onclick = async () => {
   try { await guardar(`calibracion-${op.papel}-${op.orientacion}.pdf`, enPdf(await Motor.crearCalibracion(op))); } catch (error) { decir(error.message); }
 };
 
-/* ---------- Tus pósters: lo guardado en este navegador ---------- */
+/* ---------- Tus pósters: lo guardado en el servidor con el código de este navegador ---------- */
 const fecha = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' });
 const mb = (bytes) => cifra.format(bytes / 1048576) + ' MB';
 const centimetros = (p) => cifra.format(Motor.aCm(p));
 const papelTexto = (c) => (Motor.PAPELES[c.papel]?.nombre ?? c.papel) + ' ' + c.orientacion;
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const avisar = (error) => { console.warn(error); decir('No se pudo cambiar lo guardado en este navegador.'); };
+const avisar = (error) => { console.warn(error); decir('No se pudo cambiar lo guardado en el servidor: ' + error.message + '.'); };
+const nombreDe = (c) => c.nombreImagen || 'Imagen de muestra';
 let guardadas = new Map(), creadas = new Map(), urls = [], vuelta = 0;
 
 async function pintarGuardado() {
@@ -570,12 +609,15 @@ async function pintarGuardado() {
   try {
     [imagenes, creaciones] = await Promise.all([Historial.imagenes(), Historial.creaciones()]);
   } catch (error) {
-    console.warn('Este navegador no deja guardar', error);
+    console.warn('No se pudo leer lo guardado', error);
+    if (turno !== vuelta) return;
     $('sinGuardar').hidden = false;
     $('conGuardar').hidden = true;
     return;
   }
   if (turno !== vuelta) return;     // ya viene otra vuelta con datos más nuevos
+  $('sinGuardar').hidden = true;
+  $('conGuardar').hidden = false;
   urls.forEach((u) => URL.revokeObjectURL(u));
   urls = [];
   const ver = (blob) => { if (!blob) return ''; const u = URL.createObjectURL(blob); urls.push(u); return u; };
@@ -586,18 +628,18 @@ async function pintarGuardado() {
   $('galeria').innerHTML = imagenes.map((g) => `<li${g.id === img.id ? ' class="actual"' : ''}>
     <button type="button" class="usar" data-usar="${esc(g.id)}" aria-label="Usar ${esc(g.nombre)}"><img src="${ver(g.miniatura)}" alt=""></button>
     <span class="nombre" title="${esc(g.nombre)}">${esc(g.nombre)}</span>
-    <span class="chico">${g.ancho} × ${g.alto} px, ${mb(g.archivo.size)}</span>
+    <span class="chico">${g.ancho} × ${g.alto} px, ${mb(g.peso)}</span>
     <span class="acciones"><button type="button" class="enlace" data-borrar="${esc(g.id)}">Borrar</button></span></li>`).join('');
 
   $('sinCreaciones').hidden = creaciones.length > 0;
   $('registro').innerHTML = creaciones.map((c) => {
     const bajadas = c.descargas === 0 ? 'Sin descargar'
       : `Descargado ${c.descargas === 1 ? '1 vez' : c.descargas + ' veces'}, la última el ${fecha.format(c.ultimaDescarga)}`;
-    const sigue = !c.imagen || guardadas.has(c.imagen);
+    const sigue = c.imagen ? guardadas.has(c.imagen) : !c.nombreImagen;     // sin imagen guardada solo se repite la de muestra
     return `<li><img src="${ver(c.miniatura)}" alt=""><div>
       <strong>${c.columnas} × ${c.filas} = ${hojasTexto(c.total)}</strong>
       <p>${esc(papelTexto(c))}, ${centimetros(c.poster.ancho)} × ${centimetros(c.poster.alto)} cm, ${Math.round(c.ppp)} ppp</p>
-      <p class="chico">${c.imagen ? esc(c.nombreImagen) : 'Imagen de muestra'}${c.recorte ? ' (recortada)' : ''}. ${Motor.textoBordes(c.bordes)}.</p>
+      <p class="chico">${esc(nombreDe(c))}${c.recorte ? ' (recortada)' : ''}. ${Motor.textoBordes(c.bordes)}.</p>
       <p class="chico">${fecha.format(c.creada)} · ${mb(c.peso)} · ${bajadas}</p>
       <div class="acciones">${sigue ? `<button type="button" class="enlace" data-repetir="${c.id}">Repetir</button>`
         : '<span class="chico">Su imagen ya no está guardada</span>'}<button type="button" class="enlace" data-borrar="${c.id}">Borrar</button></div>
@@ -605,8 +647,8 @@ async function pintarGuardado() {
   }).join('');
   $('herramientas').hidden = !imagenes.length && !creaciones.length;
 
-  const usado = await Historial.espacio().catch(() => undefined);
-  if (turno === vuelta) $('espacio').textContent = (usado ? `Ocupa ${mb(usado)} de este navegador. ` : '') + 'Se guarda solo aquí: no se sube a ningún servidor.';
+  const e = await Historial.espacio().catch(() => null);
+  if (turno === vuelta && e) $('espacio').textContent = `Tus imágenes ocupan ${mb(e.ocupado)} de ${mb(e.cupo)} en el servidor.`;
 }
 
 // Borrar pide un segundo toque; el primero solo cambia el texto.
@@ -622,7 +664,7 @@ $('galeria').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   const g = b && guardadas.get(b.dataset.usar ?? b.dataset.borrar);
   if (!g) return;
-  if (b.dataset.usar) trabajar('Abriendo la imagen…', () => abrir(g.archivo, g)).then(() => $('muro').scrollIntoView({ block: 'start' }));
+  if (b.dataset.usar) trabajar('Abriendo la imagen…', () => abrirGuardada(g)).then(() => $('muro').scrollIntoView({ block: 'start' }));
   else dosVeces(b, () => Historial.borrarImagen(g.id).then(pintarGuardado, avisar));
 });
 $('registro').addEventListener('click', (e) => {
@@ -638,7 +680,7 @@ async function repetir(c) {
   if (c.imagen && c.imagen !== img.id) {
     const g = guardadas.get(c.imagen);
     if (!g) return;
-    await trabajar('Abriendo la imagen…', () => abrir(g.archivo, g));
+    await trabajar('Abriendo la imagen…', () => abrirGuardada(g));
     if (img.id !== c.imagen) return;            // no se pudo abrir
   } else if (!c.imagen && !muestra) {
     if (!deMuestra || ocupado) return;
@@ -669,17 +711,41 @@ $('csv').onclick = async () => {
     ['Creado', 'Archivo PDF', 'Imagen', 'Imagen (píxeles)', 'Recorte (x, y, ancho, alto)', 'Hojas de ancho', 'Hojas de alto', 'Total de hojas',
       'Papel', 'Bordes', 'Ancho armado (cm)', 'Alto armado (cm)', 'Resolución (ppp)', 'Peso (MB)', 'Tardó (s)', 'Descargas', 'Última descarga'],
     ...lista.map((c) => [
-      dia(c.creada), c.archivo, c.imagen ? c.nombreImagen : 'Imagen de muestra', c.imagenAncho + ' × ' + c.imagenAlto,
+      dia(c.creada), c.archivo, nombreDe(c), c.imagenAncho + ' × ' + c.imagenAlto,
       c.recorte ? [c.recorte.x, c.recorte.y, c.recorte.ancho, c.recorte.alto].join(', ') : '', c.columnas, c.filas, c.total,
-      papelTexto(c), Motor.textoBordes(c.bordes).replace(/ /g, ' '), n(Motor.aCm(c.poster.ancho)), n(Motor.aCm(c.poster.alto)),
+      papelTexto(c), Motor.textoBordes(c.bordes).replace(/\s/g, ' '), n(Motor.aCm(c.poster.ancho)), n(Motor.aCm(c.poster.alto)),
       Math.round(c.ppp), n(c.peso / 1048576), n(c.segundos), c.descargas, dia(c.ultimaDescarga)]),
   ];
   // Punto y coma y coma decimal, como lo abre Excel en español. Un nombre que empiece por = no se toma como fórmula.
   const celda = (v) => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const csv = '﻿' + filas.map((f) => f.map(celda).join(';')).join('\r\n');
+  const csv = String.fromCharCode(0xfeff) + filas.map((f) => f.map(celda).join(';')).join('\r\n');
   try { await guardar(`registro-posters-${dia(Date.now()).slice(0, 10)}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' })); } catch (error) { decir(error.message); }
 };
 $('vaciar').onclick = (e) => dosVeces(e.currentTarget, () => Historial.borrarTodo().then(pintarGuardado, avisar));
+
+// El código: copiarlo para otro equipo, o traer aquí el de otro equipo.
+const avisoCodigo = (texto) => { $('aviso-codigo').textContent = texto; };
+$('miCodigo').textContent = Historial.codigo();
+$('copiar').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(Historial.codigo());
+    avisoCodigo('Código copiado. Guárdalo donde no se pierda.');
+  } catch {
+    getSelection().selectAllChildren($('miCodigo'));
+    avisoCodigo('No pude copiarlo solo: ya está seleccionado, cópialo con Ctrl+C.');
+  }
+};
+$('otro').onclick = () => { $('cambiar').hidden = false; $('nuevoCodigo').focus(); };
+$('noCambiar').onclick = () => { $('cambiar').hidden = true; $('nuevoCodigo').value = ''; };
+$('cambiar').onsubmit = (e) => {
+  e.preventDefault();
+  if (!Historial.usarCodigo($('nuevoCodigo').value)) return avisoCodigo('Ese no es un código: son 32 letras y números, como el de arriba.');
+  $('cambiar').hidden = true;
+  $('nuevoCodigo').value = '';
+  $('miCodigo').textContent = Historial.codigo();
+  avisoCodigo('Listo: ahora ves lo guardado con ese código.');
+  pintarGuardado();
+};
 pintarGuardado();
 
 /* ---------- Eventos ---------- */
